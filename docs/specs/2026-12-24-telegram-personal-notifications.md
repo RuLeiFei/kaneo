@@ -18,27 +18,31 @@ personal webhook, а не использовать personal webhook пользо
 
 1. **Нативный канал в форке.** Никаких отдельных relay-сервисов, плагинов и
    использования personal webhook для Telegram.
-2. **Один бот на инстанс Kaneo.** Токен бота задаётся в окружении API.
-3. **Валидация пользователя в `/start` по одноразовому коду.**
+2. **Один бот на инстанс Kaneo.** Настройка бота (токен) задаётся владельцем инстанса
+   в админ-настройках Kaneo, а не в `.env`.
+3. **Работа из России через зарубежный прокси.** Сервер Kaneo остаётся в России;
+   запросы к Telegram Bot API идут через лёгкий reverse-proxy на зарубежном сервере.
+   Входящий webhook от Telegram не используется — только long polling через прокси.
+4. **Валидация пользователя в `/start` по одноразовому коду.**
    - Код генерируется только авторизованным пользователем Kaneo в настройках
      уведомлений.
    - `/start` без кода сразу отклоняется с инструкцией; никакого `pending`-режима.
    - `/start <код>` проверяет код немедленно.
    - Неверный/просроченный/использованный код → отказ.
    - Верный код → привязка `telegram_chat_id ↔ user_id`, код помечается использованным.
-4. **Код одноразовый, с TTL 10 минут**, хранится в БД только в виде хеша.
-5. **Команды бота:** `/start`, `/start <код>`, `/status`, `/stop`, `/help`.
-6. **Отправка уведомлений** идёт через существующий механизм персональных уведомлений
+5. **Код одноразовый, с TTL 10 минут**, хранится в БД только в виде хеша.
+6. **Команды бота:** `/start`, `/start <код>`, `/status`, `/stop`, `/help`.
+7. **Отправка уведомлений** идёт через существующий механизм персональных уведомлений
    (`persistNotification` / `deliverNotification`), с учётом глобальных настроек
    событий и правил воркспейса.
-7. **События на первом этапе** — существующие уведомления Kaneo: назначение
+8. **События на первом этапе** — существующие уведомления Kaneo: назначение
    (включая соисполнителей), комментарии/упоминания, смена статуса, напоминания о
    дедлайне. Новые типы событий (приоритет/заголовок/описание/срок) в эту задачу не
    входят.
-8. **Соисполнители** получают Telegram-уведомления автоматически: в форке уведомления
+9. **Соисполнители** получают Telegram-уведомления автоматически: в форке уведомления
    уже создаются персонально каждому исполнителю.
-9. **Personal webhook остаётся свободным** для собственных интеграций пользователя.
-10. **Веб-интерфейс настроек** — отдельная карточка Telegram в
+10. **Personal webhook остаётся свободным** для собственных интеграций пользователя.
+11. **Веб-интерфейс настроек пользователя** — карточка Telegram в
     `Settings → Notifications → Channels` и чекбокс Telegram в правилах воркспейса.
 
 ## Вне рамок задачи
@@ -47,9 +51,77 @@ personal webhook, а не использовать personal webhook пользо
 - Групповые чаты и топики (для этого остаётся штатная интеграция проекта).
 - Тихие часы, mute, дайджесты и другие настройки на стороне бота.
 - Новые типы уведомлений, которых нет в ядре Kaneo.
-- Автоматическая установка webhook бота через UI (выполняется скриптом/вручную).
+- Отдельный постоянно работающий relay-сервис: на зарубежном сервере только
+  stateless reverse-proxy к `api.telegram.org`.
 
-## UX-поток
+## Транспорт: зарубежный прокси + long polling
+
+### Зарубежный прокси
+
+На зарубежном сервере поднимается минимальный HTTPS reverse-proxy без логики
+Telegram-бота:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name tg-proxy.example.com;
+
+    # Доступ только с IP российского сервера Kaneo
+    allow <KANEO_SERVER_IP>;
+    deny all;
+
+    location /bot {
+        proxy_pass https://api.telegram.org;
+        proxy_set_header Host api.telegram.org;
+        proxy_ssl_server_name on;
+        proxy_read_timeout 60s;
+    }
+}
+```
+
+- Прокси принимает пути вида `/bot<TOKEN>/<method>` и передаёт их в
+  `https://api.telegram.org/bot<TOKEN>/<method>`.
+- Токен бота проходит через прокси, поэтому доступ к прокси ограничивается IP
+  сервера Kaneo (файрвол + `allow/deny`), используется только HTTPS.
+- Никаких входящих запросов от Telegram на российский сервер нет.
+
+### Long polling
+
+- API Kaneo после запуска (и при изменении настроек бота) запускает фоновый
+  polling-цикл `getUpdates` через прокси:
+  - `GET <TELEGRAM_API_BASE_URL>/bot<TOKEN>/getUpdates?timeout=30&offset=<next>&allowed_updates=["message"]`
+  - таймаут HTTP-запроса должен быть больше 30 секунд (например, 40–45 с).
+- В БД хранится `update_id` offset (таблица `telegram_bot_state`), чтобы не
+  терять и не дублировать команды после перезапуска.
+- В одном инстансе polling-цикл должен работать в одном экземпляре: используется
+  существующий механизм лидера планировщика или Postgres advisory lock.
+- При ошибках сети/прокси — backoff и лог; цикл не должен ронять API.
+- При сохранении/проверке токена владелец вызывает `getMe` и `deleteWebhook`
+  через прокси (если ранее был установлен webhook), чтобы polling работал.
+
+## Настройка бота владельцем инстанса
+
+Раздел: **Settings → Admin → Instance settings** (доступ по праву
+`instance:settings`, существующая страница настроек инстанса).
+
+Поля:
+
+- **Telegram-бот включён** — использовать канал на инстансе;
+- **Токен бота** — secret, write-only: после сохранения возвращается только
+  `telegramBotConfigured: true` и маска; изменить можно, введя новый токен;
+- **Базовый URL Bot API / прокси** — опционально, по умолчанию
+  `https://api.telegram.org`; для работы из России указывается
+  `https://tg-proxy.example.com`;
+- **Проверить подключение** — запрос `getMe` через прокси; при успехе сохраняется
+  `telegramBotUsername` и показывается `@username`.
+
+Токен хранится в БД в зашифрованном виде (как остальные секреты) и никогда не
+возвращается в API/UI и не пишется в логи.
+
+Пока бот не настроен или выключен, `telegramAvailable = false`: пользовательский
+канал Telegram недоступен, генерация кода возвращает ошибку.
+
+## UX-поток пользователя
 
 ### Подключение Telegram
 
@@ -59,7 +131,7 @@ personal webhook, а не использовать personal webhook пользо
    - код (например, `ABCD-EFGH`);
    - deep-link `https://t.me/<bot_username>?start=<code>`.
 4. Пользователь открывает бота и отправляет `/start <код>` (или переходит по deep-link).
-5. Бот проверяет код:
+5. Бот (polling-цикл) проверяет код:
    - неверный/просроченный → «Неверный или просроченный код. Получите новый код в
      настройках Kaneo.»;
    - верный → сохраняет привязку, отвечает «Telegram подключён к аккаунту Kaneo
@@ -89,6 +161,15 @@ personal webhook, а не использовать personal webhook пользо
 
 Миграция `0083_*` (следующая после `0082_task_co_assignees`).
 
+### `instance_settings`
+
+Добавить колонки:
+
+- `telegram_bot_enabled boolean not null default false`;
+- `telegram_bot_token text` — зашифрованный токен;
+- `telegram_bot_username text` — username бота без `@`, заполняется через `getMe`;
+- `telegram_api_base_url text` — базовый URL Bot API/прокси (`NULL` = `https://api.telegram.org`).
+
 ### `user_notification_preference`
 
 Добавить колонки:
@@ -115,7 +196,13 @@ personal webhook, а не использовать personal webhook пользо
 
 Индексы: `user_id`, `code_hash` (уникальный), `expires_at`.
 
-Правила:
+### Новая таблица `telegram_bot_state`
+
+- `id text primary key` (например, `"instance"`);
+- `update_offset bigint`;
+- `updated_at timestamp not null`.
+
+Правила кодов:
 
 - нормализация кода: верхний регистр, убрать пробелы и дефисы;
 - генерация кода: 8 символов из безопасного алфавита без похожих символов
@@ -128,63 +215,68 @@ personal webhook, а не использовать personal webhook пользо
 
 ## API
 
-Все пользовательские роуты — под существующим `/api/notification-preferences`.
+### Админ-настройки бота
 
-### Изменения существующих
+Расширить существующие admin settings endpoint'ы (`GET/PUT /api/admin/settings`):
 
-- `GET /api/notification-preferences` — в ответ добавить:
+- запрос: `telegramBotEnabled?: boolean`, `telegramBotToken?: string | null`,
+  `telegramApiBaseUrl?: string | null`;
+- ответ: `telegramBotEnabled`, `telegramBotConfigured`,
+  `maskedTelegramBotToken`, `telegramBotUsername`, `telegramApiBaseUrl`;
+- при сохранении токена/URL проверять `getMe` через прокси, сохранять username;
+  неверный токен/недоступный прокси → понятная ошибка 400 без сохранения;
+- отдельный `POST` для проверки подключения (если нужно в UI до сохранения).
+
+### Пользовательские роуты настроек уведомлений
+
+Все под существующим `/api/notification-preferences`.
+
+Изменения существующих:
+
+- `GET /api/notification-preferences` — добавить:
   - `telegramEnabled: boolean`;
   - `telegramConfigured: boolean` (есть `telegram_chat_id`);
-  - `telegramAvailable: boolean` (на инстансе заданы `TELEGRAM_BOT_TOKEN` и
-    `TELEGRAM_BOT_USERNAME`);
-  - `telegramUsername: string | null` (кто привязан, для отображения);
-  - `telegramLinkedAt: string | null`.
-  - В `workspaces[]` добавить `telegramEnabled: boolean`.
+  - `telegramAvailable: boolean` (бот включён и настроен на инстансе);
+  - `telegramUsername: string | null`;
+  - `telegramLinkedAt: string | null`;
+  - `telegramBotUsername: string | null` (для deep-link в UI, не секрет);
+  - в `workspaces[]` добавить `telegramEnabled: boolean`.
 - `PUT /api/notification-preferences` — принимать `telegramEnabled?: boolean`
-  (включать можно только при наличии привязки; если не привязан — 400/игнорировать).
+  (включать можно только при наличии привязки и настроенного бота).
 - `PUT /api/notification-preferences/workspaces/{workspaceId}` — принимать
   `telegramEnabled: boolean`.
-- Схемы `schema.ts`, `response.ts`, `service.ts` обновить соответственно.
-- `delivery.ts` — при `telegramEnabled && telegramChatId && rule.telegramEnabled`
-  отправлять сообщение в Telegram.
+- Схемы `schema.ts`, `response.ts`, `service.ts` обновить.
 
-### Новые роуты
+Новые роуты:
 
 | Метод | Путь | Доступ | Описание |
 | --- | --- | --- | --- |
-| `POST` | `/api/notification-preferences/telegram/code` | пользователь | Создать одноразовый код и deep-link. Удалить старые неиспользованные коды пользователя. Ответ: `{ code, deepLink, expiresAt }`. Требует настроенный бот, иначе 503/400. |
+| `POST` | `/api/notification-preferences/telegram/code` | пользователь | Создать одноразовый код и deep-link. Удалить старые неиспользованные коды пользователя. Ответ: `{ code, deepLink, expiresAt }`. Если бот не настроен/выключен — 400/503. |
 | `POST` | `/api/notification-preferences/telegram/test` | пользователь | Отправить тестовое сообщение в привязанный чат. Если не привязан — 400. |
 | `DELETE` | `/api/notification-preferences/telegram` | пользователь | Очистить `telegram_chat_id`, `telegram_username`, `telegram_linked_at`, выключить `telegram_enabled`. |
 
-### Webhook бота (публичный, без пользовательской сессии)
+### Polling-обработчик команд
 
-`POST /api/telegram-bot/webhook`
+Отдельного публичного webhook endpoint нет. Команды приходят из `getUpdates`
+через прокси и обрабатываются внутри API:
 
-- Проверка заголовка `X-Telegram-Bot-Api-Secret-Token` с `TELEGRAM_WEBHOOK_SECRET`;
-  при несовпадении — 401.
-- Обрабатывает только `message` (текстовые команды); остальные update игнорирует с 200.
-- Отвечает через Telegram Bot API `sendMessage` тому же `chat_id`.
-- Ошибки внутри обработки не должны ломать webhook-ответ (логировать).
-- Для неизвестных команд/текста — подсказка `/help`.
-
-Команда `/start`:
-
-- без аргумента — ответ с инструкцией, никаких изменений в БД;
-- с аргументом — нормализовать, найти `telegram_link_code` по `code_hash`:
+- обрабатываются только `message` с текстом, начинающимся с `/`; остальные update
+  пропускаются (offset всё равно сдвигается);
+- `/start` без аргумента — ответ с инструкцией, никаких изменений в БД;
+- `/start <код>` — нормализовать, найти `telegram_link_code` по `code_hash`:
   - не найден / `used_at` не null / `expires_at < now` → отказ;
   - валиден → транзакция:
     - `used_at = now`;
     - очистить старую привязку этого `chat_id` у других пользователей;
     - обновить/создать `user_notification_preference` пользователя:
-      `telegram_chat_id = chat_id`, `telegram_username = username`, `telegram_linked_at = now`,
-      `telegram_enabled = true`;
-    - ответ об успехе.
-
-`/stop`:
-
-- найти пользователя по `telegram_chat_id = chat_id`;
-- очистить привязку, выставить `telegram_enabled = false`;
-- ответ «Telegram отключён».
+      `telegram_chat_id = chat_id`, `telegram_username = username`,
+      `telegram_linked_at = now`, `telegram_enabled = true`;
+    - ответ об успехе;
+- `/status` — найти пользователя по `telegram_chat_id`; показать имя/email или
+  «не подключён»;
+- `/stop` — очистить привязку, `telegram_enabled = false`;
+- `/help` — справка;
+- ошибки отправки сообщений логируются, цикл polling продолжается.
 
 ## Отправка уведомлений
 
@@ -208,7 +300,8 @@ personal webhook, а не использовать personal webhook пользо
     );
   }
   ```
-- Отправка через Telegram Bot API `sendMessage` (`postToTelegram` или общий helper):
+- Отправка через Bot API `sendMessage` через настроенный `telegramApiBaseUrl`
+  (`postToTelegram`-helper или общий):
   - `parse_mode: "HTML"`, экранировать `<`, `>`, `&`;
   - текст: заголовок + тело + при наличии ссылки inline-кнопка «Открыть задачу»;
   - `disable_web_page_preview: true`;
@@ -217,34 +310,24 @@ personal webhook, а не использовать personal webhook пользо
     других каналов;
   - при 403/blocked пользователем логировать; привязку не удалять автоматически
     (пользователь может отключить вручную).
+- Если бот на инстансе выключен/не настроен — Telegram-ветка не выполняется.
 
 Событийные настройки (`taskAssignmentEnabled`, `taskCommentEnabled`,
 `taskStatusChangeEnabled`, `dueDateReminderEnabled`) уже применяются при создании
 уведомления в `persistNotification`; новых проверок не требуется.
 
-## Конфигурация окружения
-
-| Переменная | Назначение |
-| --- | --- |
-| `TELEGRAM_BOT_TOKEN` | Токен бота от `@BotFather`; только сервер, не отдавать в UI |
-| `TELEGRAM_BOT_USERNAME` | Username бота без `@` для формирования `t.me` deep-link |
-| `TELEGRAM_WEBHOOK_SECRET` | Секрет для `setWebhook(secret_token=...)` и проверки заголовка webhook |
-| `TELEGRAM_API_URL` (опционально) | Свой Bot API server, по умолчанию `https://api.telegram.org` |
-
-Если `TELEGRAM_BOT_TOKEN` или `TELEGRAM_BOT_USERNAME` не заданы, канал Telegram
-недоступен (`telegramAvailable=false`), UI показывает его отключённым/скрытым,
-создание кода возвращает ошибку «Telegram-бот не настроен на инстансе».
-
-Настройка webhook бота (вручную/скриптом при деплое):
-
-```bash
-curl -s "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
-  -d "url=https://<kaneo-domain>/api/telegram-bot/webhook" \
-  -d "secret_token=${TELEGRAM_WEBHOOK_SECRET}" \
-  -d 'allowed_updates=["message"]'
-```
-
 ## Web UI
+
+### Админ-настройки инстанса
+
+В существующей панели `Instance settings` добавить секцию **Telegram-бот**:
+
+- переключатель «Включён»;
+- поле «Токен бота» (password, write-only, показывает `maskedTelegramBotToken` /
+  «не задан»);
+- поле «URL прокси / Bot API» (опционально, placeholder `https://api.telegram.org`);
+- статус: `@username` при успешной проверке или ошибка;
+- кнопка «Проверить подключение».
 
 ### Settings → Notifications → Channels
 
@@ -254,7 +337,7 @@ curl -s "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
   - описание;
   - кнопка «Получить код»;
   - после генерации: код крупным текстом, кнопка/ссылка «Открыть бота» (deep-link),
-    таймер/пояснение про 10 минут;
+    пояснение про 10 минут;
   - после успешной привязки — обновить состояние по `telegramConfigured`.
 - **Подключён:**
   - имя аккаунта Telegram / @username;
@@ -280,16 +363,18 @@ curl -s "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
 - Код генерируется только через авторизованный API; в БД хранится только SHA-256 хеш.
 - Коды одноразовые, TTL 10 минут; при создании нового кода старые неиспользованные
   инвалидируются.
-- Webhook бота проверяет `X-Telegram-Bot-Api-Secret-Token`.
-- Ответы `/start` не раскрывают, существует ли чат/пользователь; неверный код — общий
-  отказ.
+- Токен бота хранится зашифрованным, не возвращается в API/UI, не логируется.
+- `/start` не раскрывает, существует ли чат/пользователь; неверный код — общий отказ.
 - Rate limit: генерация кода (например, не чаще 5 раз в час на пользователя) и попытки
   `/start <код>` (например, 10 в минуту на чат) — минимум in-memory/БД.
-- Токен бота и webhook-секрет никогда не возвращаются в API/UI и не логируются.
 - `telegram_chat_id` не отдавать в публичных ответах; в настройках достаточно
   `telegramConfigured`/`telegramUsername`.
 - Текст уведомлений экранируется для `parse_mode: HTML`; ссылка на задачу строится
   через существующий `buildTaskUrl`/`context.taskUrl`.
+- Зарубежный прокси не хранит состояние и не выполняет бизнес-логику; доступ к нему
+  ограничен IP сервера Kaneo и HTTPS. Токен бота на прокси не логируется.
+- При недоступности прокси/Telegram: ошибки доставки логируются, приложение Kaneo
+  продолжает работать; polling восстанавливается с backoff.
 
 ## Тестирование
 
@@ -301,32 +386,40 @@ curl -s "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
 - `/start` с валидным кодом — привязка, `used_at`, `telegram_enabled=true`;
 - повторное использование кода — отказ;
 - `/stop` — очистка привязки;
-- проверка `X-Telegram-Bot-Api-Secret-Token`;
+- admin settings: сохранение токена/прокси, маскирование, проверка `getMe`
+  (мок/локальный mock Bot API), запрет для пользователя без `instance:settings`;
 - `PUT /notification-preferences` с `telegramEnabled` без привязки;
 - workspace rule с `telegramEnabled`;
 - `deliverNotification`: отправка в Telegram при включённых настройках, отсутствие
-  отправки при выключенном канале/правиле/проекте;
-- ошибки Telegram API не ломают остальные каналы.
+  отправки при выключенном канале/правиле/проекте/боте;
+- ошибки Telegram API не ломают остальные каналы;
+- polling: `getUpdates` сдвигает offset, команды обрабатываются, повторный update не
+  обрабатывается дважды.
 
 ### Ручной сценарий
 
-1. Настроить бота и webhook (для локального теста — туннель либо локальный mock Bot
-   API / имитация update).
-2. Два пользователя: A — основной исполнитель, B — соисполнитель.
-3. B генерирует код в настройках, отправляет `/start <код>` — привязан.
-4. A назначает задачу на себя, добавляет B соисполнителем; меняет статус, пишет
+1. Настроить прокси на зарубежном сервере, проверить `getMe` через него с сервера
+   Kaneo.
+2. Владелец инстанса сохраняет токен бота и URL прокси в админ-настройках.
+3. Два пользователя: A — основной исполнитель, B — соисполнитель.
+4. B генерирует код в настройках, отправляет `/start <код>` — привязан.
+5. A назначает задачу на себя, добавляет B соисполнителем; меняет статус, пишет
    комментарий.
-5. B получает личные сообщения в Telegram; A — по своим настройкам.
-6. Проверить, что personal webhook у пользователей не задействован и остаётся свободным.
-7. Проверить `/stop` и отключение в UI.
+6. B получает личные сообщения в Telegram; A — по своим настройкам.
+7. Проверить, что personal webhook у пользователей не задействован и остаётся свободным.
+8. Проверить `/stop` и отключение в UI.
 
 ## Этапы реализации
 
-1. Миграция БД (`telegram_link_code`, поля preference/workspace rule).
-2. API настроек: схемы, сервис, роуты генерации кода / теста / отключения, поля в
-   ответах.
-3. Публичный webhook бота + команды `/start`, `/status`, `/stop`, `/help`.
-4. Доставка Telegram в `delivery.ts`.
-5. UI настроек канала Telegram и workspace rules, i18n.
-6. Тесты, сборка форк-образа, пересборка ru-патча при смене хеша чанка, проверка на
+1. Миграция БД: поля Telegram в `instance_settings`,
+   `user_notification_preference`, `user_notification_workspace_rule`,
+   таблицы `telegram_link_code`, `telegram_bot_state`.
+2. Админ-настройки бота: API `getMe`/`deleteWebhook` через прокси, шифрование токена,
+   UI-секция в Instance settings.
+3. API пользовательских настроек: схемы, сервис, роуты генерации кода / теста /
+   отключения, поля в ответах.
+4. Polling-цикл и обработка команд `/start`, `/status`, `/stop`, `/help`.
+5. Доставка Telegram в `delivery.ts`.
+6. UI настроек канала Telegram и workspace rules, i18n.
+7. Тесты, сборка форк-образа, пересборка ru-патча при смене хеша чанка, проверка на
    `kaneo.bb`.
