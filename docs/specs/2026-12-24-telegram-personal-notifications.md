@@ -23,7 +23,9 @@ personal webhook, а не использовать personal webhook пользо
 3. **Работа из России через зарубежный прокси.** Сервер Kaneo остаётся в России;
    на зарубежном сервере поднимается HTTPS reverse-proxy, через который идут:
    - исходящие запросы API Kaneo к Telegram Bot API;
-   - входящий webhook Telegram → API Kaneo.
+   - входящий webhook Telegram → API Kaneo по секретному пути
+     `/telegram/webhook/<сложный-хеш>` (хеш генерируется автоматически, чтобы адрес
+     webhook не был предсказуемым).
    Отдельный постоянно работающий relay-сервис с логикой бота не поднимается.
 4. **Валидация пользователя в `/start` по одноразовому коду.**
    - Код генерируется только авторизованным пользователем Kaneo в настройках
@@ -78,10 +80,20 @@ location /bot {
 
 ### 2. Входящий webhook Telegram → Kaneo
 
+Публичный путь webhook содержит случайный сложный сегмент:
+
+```text
+https://tg-proxy.example.com/telegram/webhook/<webhook_path_token>
+```
+
+`webhook_path_token` генерируется API Kaneo автоматически (32 случайных байта,
+base64url/hex, не меньше 32 символов), хранится зашифрованным в `instance_settings`
+и не выводится в логи/UI. При перегенерации старый путь перестаёт работать.
+
 ```nginx
-# Этот URL указывается в setWebhook
-location = /telegram/webhook {
-    proxy_pass https://<kaneo-public-domain>/api/telegram-bot/webhook;
+# Префикс /telegram/webhook/ пересылается в API Kaneo без изменения пути
+location ^~ /telegram/webhook/ {
+    proxy_pass https://<kaneo-public-domain>/api/telegram-bot/webhook/;
     proxy_set_header Host <kaneo-public-domain>;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto https;
@@ -89,15 +101,16 @@ location = /telegram/webhook {
 }
 ```
 
-- Telegram вызывает `https://tg-proxy.example.com/telegram/webhook`;
-- зарубежный прокси пересылает запрос в API Kaneo по HTTPS;
-- заголовок `X-Telegram-Bot-Api-Secret-Token` от Telegram прокси передаёт без
-  изменений, API Kaneo проверяет его по сохранённому webhook-секрету;
+- Telegram вызывает `https://tg-proxy.example.com/telegram/webhook/<hash>`;
+- зарубежный прокси пересылает запрос в API Kaneo по HTTPS, сохраняя hash в пути;
+- API Kaneo проверяет hash пути (сравнение constant-time; при несовпадении — 404)
+  и заголовок `X-Telegram-Bot-Api-Secret-Token` (при несовпадении — 401);
+- заголовок секрета Telegram прокси передаёт без изменений;
 - на российский сервер не требуется прямой доступ со стороны Telegram.
 
-В настройках бота владелец инстанса задаёт базовый URL прокси
-(`https://tg-proxy.example.com`) и публичный URL webhook
-(`https://tg-proxy.example.com/telegram/webhook`).
+В настройках бота владелец инстанса задаёт только базовый URL прокси
+(`https://tg-proxy.example.com`). URL webhook для `setWebhook` API Kaneo собирает сам:
+`<proxy-base-url>/telegram/webhook/<webhook_path_token>`.
 
 ## Настройка бота владельцем инстанса
 
@@ -110,25 +123,29 @@ location = /telegram/webhook {
 - **Токен бота** — secret, write-only: после сохранения возвращается только
   `telegramBotConfigured: true` и маска; изменить можно, введя новый токен;
 - **Базовый URL Bot API / прокси** — например `https://tg-proxy.example.com`,
-  по умолчанию `https://api.telegram.org`;
-- **Webhook URL** — публичный URL на зарубежном прокси, например
-  `https://tg-proxy.example.com/telegram/webhook`;
+  по умолчанию `https://api.telegram.org`; используется и для вызовов Bot API,
+  и как база для webhook URL;
 - **Проверить подключение** — запрос `getMe` через прокси; при успехе сохраняется
-  `telegramBotUsername` и показывается `@username`.
+  `telegramBotUsername` и показывается `@username`;
+- кнопка «Перегенерировать webhook URL» — создаёт новый `webhook_path_token`
+  и заново вызывает `setWebhook`.
 
 При сохранении настроек API Kaneo:
 
 1. Проверяет токен через `getMe` (через прокси) и сохраняет username.
-2. Генерирует webhook-секрет (если ещё не задан), сохраняет его зашифрованным.
+2. Генерирует `webhook_path_token` (если ещё не задан) и `webhook_secret`
+   (если ещё не задан), сохраняет оба зашифрованными.
 3. Вызывает `setWebhook` через прокси:
-   - `url = telegramWebhookUrl`;
+   - `url = <proxy-base-url>/telegram/webhook/<webhook_path_token>`;
    - `secret_token = telegramWebhookSecret`;
    - `allowed_updates = ["message"]`.
 4. Если `setWebhook`/`getMe` не прошли — настройки не сохраняются (или сохраняются с
    явной ошибкой в UI; итоговое поведение — не включать канал при ошибке).
 
-Токен и webhook-секрет хранятся в БД в зашифрованном виде и никогда не возвращаются
-в API/UI и не пишутся в логи.
+Токен, webhook-секрет и `webhook_path_token` хранятся в БД в зашифрованном виде и
+никогда не возвращаются в API/UI (кроме маски/флага «настроен») и не пишутся в логи.
+Полный webhook URL не показывается пользователям; для отладки админ видит только
+замаскированный вид/факт настройки.
 
 Пока бот не настроен или выключен, `telegramAvailable = false`: пользовательский
 канал Telegram недоступен, генерация кода возвращает ошибку.
@@ -181,7 +198,7 @@ location = /telegram/webhook {
 - `telegram_bot_token text` — зашифрованный токен;
 - `telegram_bot_username text` — username бота без `@`, заполняется через `getMe`;
 - `telegram_api_base_url text` — базовый URL Bot API/прокси (`NULL` = `https://api.telegram.org`);
-- `telegram_webhook_url text` — публичный URL webhook на прокси;
+- `telegram_webhook_path_token text` — зашифрованный случайный сегмент пути webhook;
 - `telegram_webhook_secret text` — зашифрованный секрет для `setWebhook`/проверки заголовка.
 
 ### `user_notification_preference`
@@ -228,13 +245,15 @@ location = /telegram/webhook {
 Расширить существующие admin settings endpoint'ы (`GET/PUT /api/admin/settings`):
 
 - запрос: `telegramBotEnabled?: boolean`, `telegramBotToken?: string | null`,
-  `telegramApiBaseUrl?: string | null`, `telegramWebhookUrl?: string | null`;
+  `telegramApiBaseUrl?: string | null`;
 - ответ: `telegramBotEnabled`, `telegramBotConfigured`,
   `maskedTelegramBotToken`, `telegramBotUsername`, `telegramApiBaseUrl`,
-  `telegramWebhookUrl`, `telegramWebhookConfigured`;
+  `telegramWebhookConfigured`, `maskedTelegramWebhookPath`;
 - при сохранении токена/URL проверять `getMe` и `setWebhook` через прокси;
-  ошибки возвращать в UI понятным сообщением;
-- отдельный `POST` для проверки подключения (`getMe`) до сохранения.
+  `webhook_path_token` и `webhook_secret` генерируются/хранятся на сервере и не
+  передаются в API;
+- отдельный `POST` для проверки подключения (`getMe`) до сохранения и `POST` для
+  перегенерации webhook path с повторным `setWebhook`.
 
 ### Пользовательские роуты настроек уведомлений
 
@@ -266,8 +285,11 @@ location = /telegram/webhook {
 
 ### Webhook бота (публичный, без пользовательской сессии)
 
-`POST /api/telegram-bot/webhook`
+`POST /api/telegram-bot/webhook/:webhookToken`
 
+- Проверка `:webhookToken` constant-time сравнением с сохранённым
+  `telegram_webhook_path_token`; при несовпадении — 404 (не раскрываем существование
+  маршрута).
 - Проверка заголовка `X-Telegram-Bot-Api-Secret-Token` с сохранённым
   `telegram_webhook_secret`; при несовпадении — 401.
 - Обрабатывает только `message` (текстовые команды); остальные update игнорирует с 200.
@@ -346,9 +368,9 @@ location = /telegram/webhook {
 - поле «Токен бота» (password, write-only, показывает `maskedTelegramBotToken` /
   «не задан»);
 - поле «URL прокси / Bot API» (placeholder `https://api.telegram.org`);
-- поле «Webhook URL» (placeholder `https://tg-proxy.example.com/telegram/webhook`);
+- статус webhook: «настроен» + замаскированный путь; полный URL не показывается;
 - статус: `@username` при успешной проверке или ошибка;
-- кнопка «Проверить подключение».
+- кнопки «Проверить подключение» и «Перегенерировать webhook URL».
 
 ### Settings → Notifications → Channels
 
@@ -386,7 +408,13 @@ location = /telegram/webhook {
   инвалидируются.
 - Токен бота и webhook-секрет хранятся зашифрованными, не возвращаются в API/UI, не
   логируются.
-- Webhook бота проверяет `X-Telegram-Bot-Api-Secret-Token`.
+- Webhook бота проверяет и секретный сегмент пути (`webhook_path_token`), и
+  `X-Telegram-Bot-Api-Secret-Token`; неверный путь — 404, неверный заголовок — 401.
+- `webhook_path_token` — не менее 32 случайных байт (base64url/hex), хранится
+  зашифрованным, не логируется и не возвращается в API; при перегенерации старый путь
+  сразу перестаёт приниматься.
+- Секретный путь — дополнительный слой защиты; он не заменяет проверку
+  `X-Telegram-Bot-Api-Secret-Token`.
 - `/start` не раскрывает, существует ли чат/пользователь; неверный код — общий отказ.
 - Rate limit: генерация кода (например, не чаще 5 раз в час на пользователя) и попытки
   `/start <код>` (например, 10 в минуту на чат) — минимум in-memory/БД.
@@ -396,9 +424,9 @@ location = /telegram/webhook {
   через существующий `buildTaskUrl`/`context.taskUrl`.
 - Зарубежный прокси не хранит состояние и не выполняет бизнес-логику; доступ к
   `/bot` ограничен IP сервера Kaneo и HTTPS; токен на прокси не логируется.
-- Доступ к `/telegram/webhook` на прокси можно ограничить только методом POST и
+- Доступ к `/telegram/webhook/` на прокси можно ограничить только методом POST и
   пропускать без изменений заголовок секрета Telegram; API Kaneo всё равно проверяет
-  секрет.
+  и секретный сегмент пути, и секрет.
 
 ## Тестирование
 
@@ -410,10 +438,11 @@ location = /telegram/webhook {
 - `/start` с валидным кодом — привязка, `used_at`, `telegram_enabled=true`;
 - повторное использование кода — отказ;
 - `/stop` — очистка привязки;
-- проверка `X-Telegram-Bot-Api-Secret-Token`;
-- admin settings: сохранение токена/прокси/webhook URL, маскирование, проверка
-  `getMe` и `setWebhook` (мок/локальный mock Bot API), запрет для пользователя без
-  `instance:settings`;
+- webhook: неверный `webhookToken` → 404; неверный `X-Telegram-Bot-Api-Secret-Token`
+  → 401; верный путь + секрет → обработка; старый path после перегенерации → 404;
+- admin settings: сохранение токена/прокси, генерация path/secret, маскирование,
+  проверка `getMe` и `setWebhook` (мок/локальный mock Bot API), запрет для
+  пользователя без `instance:settings`;
 - `PUT /notification-preferences` с `telegramEnabled` без привязки;
 - workspace rule с `telegramEnabled`;
 - `deliverNotification`: отправка в Telegram при включённых настройках, отсутствие
@@ -422,10 +451,11 @@ location = /telegram/webhook {
 
 ### Ручной сценарий
 
-1. Настроить прокси на зарубежном сервере (`/bot` и `/telegram/webhook`), проверить
-   `getMe` через него с сервера Kaneo.
-2. Владелец инстанса сохраняет токен бота, URL прокси и webhook URL в
-   админ-настройках — `setWebhook` проходит, статус `@username` отображается.
+1. Настроить прокси на зарубежном сервере (`/bot` и `/telegram/webhook/`),
+   проверить `getMe` через него с сервера Kaneo.
+2. Владелец инстанса сохраняет токен бота и URL прокси в админ-настройках —
+   `setWebhook` проходит на сгенерированный URL с секретным путём, статус
+   `@username` отображается.
 3. Два пользователя: A — основной исполнитель, B — соисполнитель.
 4. B генерирует код в настройках, отправляет `/start <код>` — привязан.
 5. A назначает задачу на себя, добавляет B соисполнителем; меняет статус, пишет
@@ -439,8 +469,8 @@ location = /telegram/webhook {
 1. Миграция БД: поля Telegram в `instance_settings`,
    `user_notification_preference`, `user_notification_workspace_rule`, таблица
    `telegram_link_code`.
-2. Админ-настройки бота: API `getMe`/`setWebhook` через прокси, шифрование токена и
-   секрета, UI-секция в Instance settings.
+2. Админ-настройки бота: API `getMe`/`setWebhook` через прокси, генерация и шифрование
+   `webhook_path_token`/секрета, UI-секция в Instance settings.
 3. API пользовательских настроек: схемы, сервис, роуты генерации кода / теста /
    отключения, поля в ответах.
 4. Публичный webhook бота `/api/telegram-bot/webhook` и обработка команд `/start`,
