@@ -9,7 +9,10 @@ import {
 import { AlertDialogCreateHandle } from "@/components/ui/alert-dialog";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { TaskSheetHeader } from "./header/task-sheet-header";
-import { PropertiesRail } from "./properties/properties-rail";
+import {
+  PROPERTIES_RAIL_WIDTH_CLASS,
+  PropertiesRail,
+} from "./properties/properties-rail";
 import { PropertyChips } from "./properties/property-chips";
 import TaskDeleteDialog from "./task-delete-dialog";
 import TaskDetailsContent from "./task-details-content";
@@ -141,7 +144,7 @@ export default function TaskDetailsSheet({
               taskId={shownTaskId}
               projectId={projectId}
               workspaceId={workspaceId}
-              className="hidden w-73 shrink-0 overflow-y-auto border-border border-l lg:flex"
+              className={`hidden lg:flex ${PROPERTIES_RAIL_WIDTH_CLASS} overflow-y-auto border-border border-l`}
             />
           </div>
         )}

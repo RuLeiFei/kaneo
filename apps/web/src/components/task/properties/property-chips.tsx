@@ -107,9 +107,14 @@ export function PropertyChips({
             <span className="max-w-40 truncate">
               {(task.coAssignees ?? []).length === 0
                 ? t("tasks:coAssignees.empty")
-                : (task.coAssignees ?? [])
-                    .map((person) => person.name)
-                    .join(", ")}
+                : (task.coAssignees ?? []).length > 2
+                  ? `${(task.coAssignees ?? [])
+                      .slice(0, 2)
+                      .map((person) => person.name)
+                      .join(", ")} +${(task.coAssignees ?? []).length - 2}`
+                  : (task.coAssignees ?? [])
+                      .map((person) => person.name)
+                      .join(", ")}
             </span>
           </button>
         </TaskCoAssigneesPopover>

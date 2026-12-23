@@ -23,6 +23,9 @@ import { PropertyRow } from "./property-row";
 import { PropertyValue } from "./property-value";
 import { useTaskProperties } from "./use-task-properties";
 
+export const PROPERTIES_RAIL_WIDTH_CLASS =
+  "w-[clamp(18.5rem,24vw,20rem)] shrink-0";
+
 type PropertiesRailProps = {
   taskId: string;
   projectId: string;
@@ -44,6 +47,15 @@ export function PropertiesRail({
 
   const ProjectIcon =
     icons[project?.icon as keyof typeof icons] || icons.Layout;
+  const coAssignees = task.coAssignees ?? [];
+  const coAssigneeNames = coAssignees.map((person) => person.name).join(", ");
+  const coAssigneeSummary =
+    coAssignees.length > 2
+      ? `${coAssignees
+          .slice(0, 2)
+          .map((person) => person.name)
+          .join(", ")} +${coAssignees.length - 2}`
+      : coAssigneeNames;
   const projectValue = (
     <>
       <ProjectIcon className="text-muted-foreground" />
@@ -106,16 +118,16 @@ export function PropertiesRail({
           <TaskCoAssigneesPopover task={task} workspaceId={workspaceId}>
             <PropertyValue
               data-task-action="coAssignees"
-              className="h-auto min-h-7.5 py-1.25"
+              title={coAssigneeNames || t("tasks:coAssignees.empty")}
             >
-              {(task.coAssignees ?? []).length === 0 ? (
+              {coAssignees.length === 0 ? (
                 <span className="truncate text-muted-foreground">
                   {t("tasks:coAssignees.empty")}
                 </span>
               ) : (
                 <>
                   <span className="flex shrink-0 -space-x-1.5">
-                    {(task.coAssignees ?? []).slice(0, 3).map((person) => (
+                    {coAssignees.slice(0, 3).map((person) => (
                       <AssigneeAvatar
                         key={person.id}
                         name={person.name}
@@ -125,11 +137,7 @@ export function PropertiesRail({
                       />
                     ))}
                   </span>
-                  <span className="truncate">
-                    {(task.coAssignees ?? [])
-                      .map((person) => person.name)
-                      .join(", ")}
-                  </span>
+                  <span className="truncate">{coAssigneeSummary}</span>
                 </>
               )}
             </PropertyValue>

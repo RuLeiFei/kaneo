@@ -7,7 +7,10 @@ import PageTitle from "@/components/page-title";
 import TaskDeleteDialog from "@/components/task/task-delete-dialog";
 import TaskDetailsContent from "@/components/task/task-details-content";
 import { TaskHeaderActions } from "@/components/task/header/task-header-actions";
-import { PropertiesRail } from "@/components/task/properties/properties-rail";
+import {
+  PROPERTIES_RAIL_WIDTH_CLASS,
+  PropertiesRail,
+} from "@/components/task/properties/properties-rail";
 import { PropertyChips } from "@/components/task/properties/property-chips";
 import {
   TaskDetailsSkeleton,
@@ -133,7 +136,7 @@ function RouteComponent() {
             taskId={taskId}
             projectId={projectId}
             workspaceId={workspaceId}
-            className="w-80 shrink-0"
+            className={PROPERTIES_RAIL_WIDTH_CLASS}
           />
         )
       }
