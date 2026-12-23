@@ -3903,6 +3903,13 @@
 			"durationSeconds": "{{seconds, number}} giây",
 			"durationMinutes": "{{minutes, number}} phút",
 			"durationHoursMinutes": "{{hours, number}} giờ {{minutes, number}} phút"
+		},
+		"coAssignees": {
+			"badge": "Co-assignee",
+			"empty": "None",
+			"label": "Co-assignees",
+			"placeholder": "Search members...",
+			"updateError": "Failed to update co-assignees"
 		}
 	},
 	"invitations": {

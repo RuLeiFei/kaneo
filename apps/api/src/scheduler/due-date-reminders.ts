@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
 import db from "../database";
 import {
   columnTable,
@@ -12,8 +12,8 @@ import {
   persistNotification,
   dispatchNotification,
 } from "../notification/controllers/create-notification";
+import { getCoAssignees } from "../task/co-assignees";
 import { workspaceIsActive } from "../workspace/archive/active-workspace-sql";
-import { reminderDueCondition } from "./reminder-due-condition";
 import { isReminderDue, remainingLeadMinutes } from "./reminder-timing";
 
 type ReminderType = "configured_before" | "overdue";
@@ -23,89 +23,60 @@ const reminders = [
   { type: "overdue", notificationType: "task_overdue" },
 ] as const;
 
-async function getTasksNeedingReminder(now: Date, reminderType: ReminderType) {
-  const results = await db
+async function getCandidateTasks() {
+  return db
     .select({
       id: taskTable.id,
       title: taskTable.title,
       userId: taskTable.userId,
       dueDate: taskTable.dueDate,
       projectId: taskTable.projectId,
-      leadTimeMinutes:
-        userNotificationPreferenceTable.dueDateReminderLeadTimeMinutes,
+      workspaceId: projectTable.workspaceId,
     })
     .from(taskTable)
     .innerJoin(projectTable, eq(projectTable.id, taskTable.projectId))
-    .innerJoin(
-      workspaceUserTable,
-      and(
-        eq(workspaceUserTable.workspaceId, projectTable.workspaceId),
-        eq(workspaceUserTable.userId, taskTable.userId),
-      ),
-    )
     .leftJoin(columnTable, eq(taskTable.columnId, columnTable.id))
-    .leftJoin(
-      userNotificationPreferenceTable,
-      eq(userNotificationPreferenceTable.userId, taskTable.userId),
-    )
-    .leftJoin(
-      taskReminderSentTable,
-      and(
-        eq(taskReminderSentTable.taskId, taskTable.id),
-        eq(taskReminderSentTable.reminderType, reminderType),
-      ),
-    )
     .where(
       and(
-        isNotNull(taskTable.userId),
         isNotNull(taskTable.dueDate),
-        reminderDueCondition(
-          now,
-          reminderType === "configured_before"
-            ? sql`COALESCE(${userNotificationPreferenceTable.dueDateReminderLeadTimeMinutes}, 1440)`
-            : 0,
-        ),
-        isNull(taskReminderSentTable.id),
-        or(
-          isNull(userNotificationPreferenceTable.id),
-          eq(userNotificationPreferenceTable.dueDateReminderEnabled, true),
-        ),
-        // Exclude tasks in final columns (completed); include tasks with no column
-        or(isNull(columnTable.isFinal), eq(columnTable.isFinal, false)),
-        // Archived tasks keep their due date but should not notify anyone
         ne(taskTable.status, "archived"),
+        or(isNull(columnTable.isFinal), eq(columnTable.isFinal, false)),
         workspaceIsActive(projectTable.workspaceId),
       ),
     );
-
-  return results;
 }
 
 async function processReminder(
   task: {
     id: string;
     title: string;
-    userId: string | null;
-    dueDate: Date | null;
+    dueDate: Date;
     projectId: string;
-    leadTimeMinutes: number | null;
   },
+  userId: string,
   reminderType: ReminderType,
   notificationType: "due_date_reminder" | "task_overdue",
+  leadTimeMinutes: number,
 ) {
-  if (!task.userId || !task.dueDate) return;
   const now = new Date();
-  const leadTimeMinutes =
-    reminderType === "overdue" ? 0 : (task.leadTimeMinutes ?? 1440);
-  if (!isReminderDue({ dueDate: task.dueDate, leadTimeMinutes, now })) return;
+  if (
+    !isReminderDue({
+      dueDate: task.dueDate,
+      leadTimeMinutes,
+      now,
+    })
+  ) {
+    return;
+  }
   const remaining = remainingLeadMinutes(task.dueDate, now);
+  const reminderKey = `${reminderType}:${userId}`;
 
   const notification = await db.transaction(async (tx) => {
     const [claimed] = await tx
       .insert(taskReminderSentTable)
       .values({
         taskId: task.id,
-        reminderType,
+        reminderType: reminderKey,
       })
       .onConflictDoNothing({
         target: [
@@ -118,26 +89,103 @@ async function processReminder(
 
     const created = await persistNotification(
       {
-        userId: task.userId!,
+        userId,
         type: notificationType,
         eventData: {
           taskTitle: task.title,
           reminderType,
           leadTimeMinutes: reminderType === "overdue" ? 0 : remaining,
-          dueDate: task.dueDate?.toISOString() ?? null,
+          dueDate: task.dueDate.toISOString(),
         },
         resourceId: task.id,
         resourceType: "task",
       },
       tx,
     );
-    if (!created)
+    if (!created) {
       await tx
         .delete(taskReminderSentTable)
         .where(eq(taskReminderSentTable.id, claimed.id));
+    }
     return created;
   });
   if (notification) await dispatchNotification(notification);
+}
+
+async function processReminderType(
+  now: Date,
+  reminderType: ReminderType,
+  notificationType: "due_date_reminder" | "task_overdue",
+) {
+  const tasks = (await getCandidateTasks()).filter(
+    (task): task is typeof task & { dueDate: Date } => task.dueDate !== null,
+  );
+  if (tasks.length === 0) return;
+
+  const coAssignees = await getCoAssignees(
+    tasks.map((task) => task.id),
+  );
+  const assignments: Array<{ task: (typeof tasks)[number]; userId: string }> = [];
+  for (const task of tasks) {
+    const recipientIds = [
+      ...(task.userId ? [task.userId] : []),
+      ...(coAssignees.get(task.id) ?? []).map((person) => person.id),
+    ];
+    for (const userId of new Set(recipientIds)) {
+      assignments.push({ task, userId });
+    }
+  }
+  if (assignments.length === 0) return;
+
+  const userIds = [...new Set(assignments.map((item) => item.userId))];
+  const workspaceIds = [...new Set(tasks.map((task) => task.workspaceId))];
+
+  const [preferences, memberships] = await Promise.all([
+    db
+      .select({
+        userId: userNotificationPreferenceTable.userId,
+        dueDateReminderEnabled:
+          userNotificationPreferenceTable.dueDateReminderEnabled,
+        dueDateReminderLeadTimeMinutes:
+          userNotificationPreferenceTable.dueDateReminderLeadTimeMinutes,
+      })
+      .from(userNotificationPreferenceTable)
+      .where(inArray(userNotificationPreferenceTable.userId, userIds)),
+    db
+      .select({
+        workspaceId: workspaceUserTable.workspaceId,
+        userId: workspaceUserTable.userId,
+      })
+      .from(workspaceUserTable)
+      .where(
+        and(
+          inArray(workspaceUserTable.userId, userIds),
+          inArray(workspaceUserTable.workspaceId, workspaceIds),
+        ),
+      ),
+  ]);
+
+  const preferenceMap = new Map(preferences.map((pref) => [pref.userId, pref]));
+  const memberKeys = new Set(
+    memberships.map((member) => `${member.workspaceId}:${member.userId}`),
+  );
+
+  for (const { task, userId } of assignments) {
+    if (!memberKeys.has(`${task.workspaceId}:${userId}`)) continue;
+    const preference = preferenceMap.get(userId);
+    if (preference?.dueDateReminderEnabled === false) continue;
+    const leadTimeMinutes =
+      reminderType === "overdue"
+        ? 0
+        : (preference?.dueDateReminderLeadTimeMinutes ?? 1440);
+    await processReminder(
+      task,
+      userId,
+      reminderType,
+      notificationType,
+      leadTimeMinutes,
+    );
+  }
 }
 
 export async function checkDueDateReminders(): Promise<{ degraded: boolean }> {
@@ -146,20 +194,11 @@ export async function checkDueDateReminders(): Promise<{ degraded: boolean }> {
 
   for (const reminder of reminders) {
     try {
-      const tasks = await getTasksNeedingReminder(now, reminder.type);
-
-      for (const task of tasks) {
-        try {
-          await processReminder(task, reminder.type, reminder.notificationType);
-        } catch (error) {
-          degraded = true;
-          console.error("Failed to process due date reminder", {
-            taskId: task.id,
-            reminderType: reminder.type,
-            error,
-          });
-        }
-      }
+      await processReminderType(
+        now,
+        reminder.type,
+        reminder.notificationType,
+      );
     } catch (error) {
       degraded = true;
       console.error("Failed to query tasks for due date reminders", {

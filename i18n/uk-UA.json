@@ -4119,6 +4119,13 @@
 			"durationSeconds": "{{seconds, number}} с",
 			"durationMinutes": "{{minutes, number}} хв",
 			"durationHoursMinutes": "{{hours, number}} год {{minutes, number}} хв"
+		},
+		"coAssignees": {
+			"badge": "Co-assignee",
+			"empty": "None",
+			"label": "Co-assignees",
+			"placeholder": "Search members...",
+			"updateError": "Failed to update co-assignees"
 		}
 	},
 	"invitations": {

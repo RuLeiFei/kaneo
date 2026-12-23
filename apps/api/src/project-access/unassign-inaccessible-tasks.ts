@@ -35,6 +35,35 @@ export async function unassignInaccessibleTasks(
       projectId: schema.taskTable.projectId,
     });
 
+  await database
+    .delete(schema.taskCoAssigneeTable)
+    .where(
+      and(
+        eq(schema.taskCoAssigneeTable.userId, change.userId),
+        inArray(
+          schema.taskCoAssigneeTable.taskId,
+          database
+            .select({ id: schema.taskTable.id })
+            .from(schema.taskTable)
+            .innerJoin(
+              schema.projectTable,
+              eq(schema.taskTable.projectId, schema.projectTable.id),
+            )
+            .where(
+              and(
+                eq(schema.projectTable.workspaceId, change.workspaceId),
+                not(
+                  projectAccessCondition(
+                    change.userId,
+                    schema.projectTable.id,
+                  ),
+                ),
+              ),
+            ),
+        ),
+      ),
+    );
+
   await createActivities(
     unassigned.map((task) => ({
       taskId: task.id,

@@ -4,6 +4,7 @@ import { HTTPException } from "hono/http-exception";
 import db from "../../database";
 import { taskTable, timeEntryTable } from "../../database/schema";
 import { publishEvent } from "../../events";
+import { getTaskAssigneeIds } from "../../task/co-assignees";
 import { resolveDuration } from "../duration";
 
 async function createTimeEntry({
@@ -45,6 +46,10 @@ async function createTimeEntry({
     .from(taskTable)
     .where(eq(taskTable.id, taskId));
 
+  const taskOwnerIds = task
+    ? await getTaskAssigneeIds({ id: taskId, userId: task.userId })
+    : [];
+
   await publishEvent("time-entry.created", {
     timeEntryId: createdTimeEntry.id,
     taskId: createdTimeEntry.taskId,
@@ -52,6 +57,7 @@ async function createTimeEntry({
     type: "create",
     content: "started time tracking",
     taskOwnerId: task?.userId,
+    taskOwnerIds,
     taskTitle: task?.title,
   });
 

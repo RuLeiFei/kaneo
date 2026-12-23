@@ -9,6 +9,7 @@ import {
   labelDeletionTable,
   labelTable,
   projectTable,
+  taskCoAssigneeTable,
   taskRelationTable,
   taskTable,
   userNotificationWorkspaceProjectTable,
@@ -220,6 +221,56 @@ async function moveProject(
               memberIds.size > 0
                 ? notInArray(taskTable.userId, [...memberIds])
                 : undefined,
+            ),
+          );
+      }
+    }
+
+    const coAssignees = await tx
+      .select({
+        taskId: taskCoAssigneeTable.taskId,
+        userId: taskCoAssigneeTable.userId,
+      })
+      .from(taskCoAssigneeTable)
+      .innerJoin(taskTable, eq(taskCoAssigneeTable.taskId, taskTable.id))
+      .where(eq(taskTable.projectId, id));
+    if (coAssignees.length > 0) {
+      const coUserIds = [
+        ...new Set(coAssignees.map((row) => row.userId)),
+      ];
+      const targetMembers = await tx
+        .select({ userId: workspaceUserTable.userId })
+        .from(workspaceUserTable)
+        .where(
+          and(
+            eq(workspaceUserTable.workspaceId, targetWorkspaceId),
+            inArray(workspaceUserTable.userId, coUserIds),
+          ),
+        );
+      const allowed = await filterUsersWithProjectAccess(
+        targetMembers.map((member) => member.userId),
+        id,
+        tx,
+      );
+      const invalidUserIds = coAssignees
+        .map((row) => row.userId)
+        .filter((userId) => !allowed.has(userId));
+      if (invalidUserIds.length > 0) {
+        await tx
+          .delete(taskCoAssigneeTable)
+          .where(
+            and(
+              inArray(
+                taskCoAssigneeTable.taskId,
+                tx
+                  .select({ id: taskTable.id })
+                  .from(taskTable)
+                  .where(eq(taskTable.projectId, id)),
+              ),
+              inArray(
+                taskCoAssigneeTable.userId,
+                [...new Set(invalidUserIds)],
+              ),
             ),
           );
       }

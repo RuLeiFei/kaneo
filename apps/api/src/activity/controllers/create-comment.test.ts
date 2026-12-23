@@ -6,7 +6,12 @@ import {
   it,
   vi,
 } from "vite-plus/test";
-import { activityTable, projectTable, userTable } from "../../database/schema";
+import {
+  activityTable,
+  projectTable,
+  taskCoAssigneeTable,
+  userTable,
+} from "../../database/schema";
 
 const mocks = vi.hoisted(() => {
   const state = {
@@ -47,6 +52,13 @@ const mocks = vi.hoisted(() => {
               }
               return state.user ? [state.user] : [];
             },
+          };
+        }
+        if (table === taskCoAssigneeTable) {
+          return {
+            where: () => ({
+              orderBy: async () => [],
+            }),
           };
         }
         throw new Error("Unexpected table selected inside transaction");

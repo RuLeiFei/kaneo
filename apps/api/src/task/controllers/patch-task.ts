@@ -11,6 +11,7 @@ import {
 } from "../../utils/validate-dates";
 import type { z } from "../../openapi";
 import { boardDescription, descriptionDeferred } from "../description-pages";
+import { removeCoAssignee } from "../co-assignees";
 import type { patchTaskBody } from "../schema";
 import { lockTaskUpdateAccess } from "./lock-task-update-access";
 import { resolveTaskEditColumn } from "./resolve-task-edit-column";
@@ -104,6 +105,9 @@ export async function patchTask(
       .returning(columns);
     if (!after)
       throw new HTTPException(500, { message: "Failed to update task" });
+    if (changes.userId) {
+      await removeCoAssignee(tx, id, changes.userId);
+    }
     await recordTaskMutation(tx, before, changes, actorId);
     return { before, after };
   });

@@ -3975,6 +3975,13 @@
 			"durationSeconds": "{{seconds, number}} san",
 			"durationMinutes": "{{minutes, number}} dəq",
 			"durationHoursMinutes": "{{hours, number}} saat {{minutes, number}} dəq"
+		},
+		"coAssignees": {
+			"badge": "Co-assignee",
+			"empty": "None",
+			"label": "Co-assignees",
+			"placeholder": "Search members...",
+			"updateError": "Failed to update co-assignees"
 		}
 	},
 	"invitations": {

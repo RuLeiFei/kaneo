@@ -3771,6 +3771,13 @@
 			"label": "Assignee",
 			"unassigned": "Unassigned"
 		},
+		"coAssignees": {
+			"label": "Co-assignees",
+			"empty": "None",
+			"badge": "Co-assignee",
+			"placeholder": "Search members...",
+			"updateError": "Failed to update co-assignees"
+		},
 		"dueDate": {
 			"label": "Due date",
 			"clear": "Clear date",

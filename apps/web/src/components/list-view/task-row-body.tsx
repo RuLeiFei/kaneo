@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import { CardFieldList } from "@/components/custom-fields/card-field-list";
 import { useTaskCardFields } from "@/components/custom-fields/use-task-card-fields";
 import TaskPriorityPopover from "@/components/task/task-priority-popover";
+import { AssigneeAvatar } from "@/components/task/properties/assignee-avatar";
 import { TaskPullRequests } from "@/components/task/task-pull-requests";
 import { TaskRecurrenceBadge } from "@/components/task/task-recurrence-badge";
 import { AssigneeButton } from "@/components/task-chips/assignee-button";
@@ -112,13 +113,34 @@ export function TaskRowBody({
       )}
 
       {showAssignees && (
-        <AssigneeButton
-          task={task}
-          workspaceId={workspaceId}
-          name={assigneeName}
-          image={assigneeImage}
-          avatarClassName="size-5.5 text-[9px]"
-        />
+        <div className="flex shrink-0 items-center justify-end gap-1">
+          {(task.coAssignees ?? []).length > 0 && (
+            <span
+              className="flex shrink-0 -space-x-1.5"
+              title={(task.coAssignees ?? [])
+                .map((person) => person.name)
+                .join(", ")}
+            >
+              {(task.coAssignees ?? []).slice(0, 3).map((person) => (
+                <AssigneeAvatar
+                  key={person.id}
+                  name={person.name}
+                  image={person.image}
+                  assigned
+                  className="size-5.5 ring-1 ring-background"
+                  fallbackClassName="text-[9px]"
+                />
+              ))}
+            </span>
+          )}
+          <AssigneeButton
+            task={task}
+            workspaceId={workspaceId}
+            name={assigneeName}
+            image={assigneeImage}
+            avatarClassName="size-5.5 text-[9px]"
+          />
+        </div>
       )}
     </>
   );

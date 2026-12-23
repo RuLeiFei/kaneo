@@ -22,6 +22,12 @@ type TaskCustomFieldValue = {
   value: string | null;
 };
 
+export type CoAssignee = {
+  id: string;
+  name: string;
+  image: string | null;
+};
+
 type Task = {
   id: string;
   title: string;
@@ -40,6 +46,7 @@ type Task = {
   assigneeId: string | null;
   assigneeName: string | null;
   assigneeImage?: string | null;
+  coAssignees?: CoAssignee[];
   projectId: string;
   columnId?: string | null;
   isSubtask?: boolean;

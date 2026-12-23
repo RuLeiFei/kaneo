@@ -10,6 +10,7 @@ import {
   assertAssignableUser,
   getProjectWorkspaceId,
 } from "../../utils/assert-assignable-user";
+import { getCoAssignees, removeCoAssignee } from "../co-assignees";
 
 async function updateTaskAssignee({
   id,
@@ -51,6 +52,10 @@ async function updateTaskAssignee({
       });
     }
 
+    if (nextAssigneeId) {
+      await removeCoAssignee(tx, id, nextAssigneeId);
+    }
+
     await recordTaskMutation(
       tx,
       existingTask,
@@ -66,7 +71,8 @@ async function updateTaskAssignee({
     fields: ["userId"],
   });
 
-  return updatedTask;
+  const coAssignees = (await getCoAssignees([id])).get(id) ?? [];
+  return { ...updatedTask, coAssignees };
 }
 
 export default updateTaskAssignee;

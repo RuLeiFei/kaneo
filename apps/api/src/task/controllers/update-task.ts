@@ -12,6 +12,7 @@ import {
   getProjectWorkspaceId,
 } from "../../utils/assert-assignable-user";
 import { boardDescription, descriptionDeferred } from "../description-pages";
+import { removeCoAssignee } from "../co-assignees";
 import { resolveTaskEditColumn } from "./resolve-task-edit-column";
 import { assertTaskPosition } from "./next-task-position";
 
@@ -141,7 +142,10 @@ async function updateTask({
         description: boardDescription,
         descriptionDeferred,
       });
-    if (task)
+    if (task) {
+      if (normalizedUserId) {
+        await removeCoAssignee(tx, id, normalizedUserId);
+      }
       await recordTaskMutation(
         tx,
         existingTask,
@@ -155,6 +159,7 @@ async function updateTask({
         },
         currentUserId,
       );
+    }
     return { updatedTask: task, workspaceId: project.workspaceId };
   });
 

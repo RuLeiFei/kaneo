@@ -3903,6 +3903,13 @@
 			"durationSeconds": "{{seconds, number}}秒",
 			"durationMinutes": "{{minutes, number}}分",
 			"durationHoursMinutes": "{{hours, number}}小時 {{minutes, number}}分"
+		},
+		"coAssignees": {
+			"badge": "Co-assignee",
+			"empty": "None",
+			"label": "Co-assignees",
+			"placeholder": "Search members...",
+			"updateError": "Failed to update co-assignees"
 		}
 	},
 	"invitations": {

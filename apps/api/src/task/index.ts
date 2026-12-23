@@ -60,6 +60,7 @@ import {
   requireTaskRecurrencePermission,
 } from "./controllers/require-task-permission";
 import updateTask from "./controllers/update-task";
+import setTaskCoAssignees from "./controllers/set-task-co-assignees";
 import updateTaskAssignee from "./controllers/update-task-assignee";
 import updateTaskDescription from "./controllers/update-task-description";
 import updateTaskDueDate from "./controllers/update-task-due-date";
@@ -108,6 +109,7 @@ import {
   ticketIdParam,
   ticketIdQuery,
   updateAssigneeBody,
+  updateCoAssigneesBody,
   updateDescriptionBody,
   updateDueDateBody,
   updatePriorityBody,
@@ -662,6 +664,36 @@ const updateTaskAssigneeRoute = createRoute({
   },
 });
 
+const updateTaskCoAssigneesRoute = createRoute({
+  method: "put",
+  operationId: "updateTaskCoAssignees",
+  path: "/{id}/co-assignees",
+  tags: ["Tasks"],
+  summary: "Update task co-assignees",
+  description:
+    "Replace the list of additional people assigned to a task. The primary assignee is managed separately.",
+  middleware: [
+    workspaceAccess.fromTask(),
+    requireWorkspacePermission({ task: ["assign"] }),
+    requireEntitlement,
+  ] as const,
+  request: {
+    params: taskParam,
+    body: {
+      required: true,
+      content: { "application/json": { schema: updateCoAssigneesBody } },
+    },
+  },
+  responses: {
+    200: jsonResponse("The updated task", taskSchema),
+    400: errorResponse("Invalid body or too many co-assignees"),
+    403: errorResponse(
+      "No access to the project, or missing task:assign permission",
+    ),
+    404: errorResponse("Task or assignee not found"),
+  },
+});
+
 const updateTaskDueDateRoute = createRoute({
   method: "put",
   operationId: "updateTaskDueDate",
@@ -1202,6 +1234,15 @@ const task = apiRouter<BaseVariables & { workspaceId: string }>()
     const currentUserId = c.get("userId");
 
     const task = await updateTaskAssignee({ id, userId, currentUserId });
+
+    return c.json(task, 200);
+  })
+  .openapi(updateTaskCoAssigneesRoute, async (c) => {
+    const { id } = c.req.valid("param");
+    const { userIds } = c.req.valid("json");
+    const currentUserId = c.get("userId");
+
+    const task = await setTaskCoAssignees({ id, userIds, currentUserId });
 
     return c.json(task, 200);
   })

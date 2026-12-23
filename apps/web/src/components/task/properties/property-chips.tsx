@@ -1,4 +1,4 @@
-import { ArrowRight, Calendar } from "lucide-react";
+import { ArrowRight, Calendar, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { propertyChipClass } from "@/components/custom-fields/property-chip-class";
 import icons from "@/constants/project-icons";
@@ -9,6 +9,7 @@ import { getPriorityLabel } from "@/lib/i18n/domain";
 import { getPriorityIcon } from "@/lib/priority";
 import { TaskCustomFieldChips } from "../custom-fields/task-custom-field-chips";
 import TaskAssigneePopover from "../task-assignee-popover";
+import TaskCoAssigneesPopover from "../task-co-assignees-popover";
 import TaskDueDatePopover from "../task-due-date-popover";
 import TaskLabelsPopover from "../task-labels-popover";
 import TaskMovePopover from "../task-move-popover";
@@ -96,6 +97,22 @@ export function PropertyChips({
             </span>
           </button>
         </TaskAssigneePopover>
+        <TaskCoAssigneesPopover task={task} workspaceId={workspaceId}>
+          <button
+            type="button"
+            data-task-action="coAssignees"
+            className={cn(chip, "pl-1.5")}
+          >
+            <Users className="text-muted-foreground" />
+            <span className="max-w-40 truncate">
+              {(task.coAssignees ?? []).length === 0
+                ? t("tasks:coAssignees.empty")
+                : (task.coAssignees ?? [])
+                    .map((person) => person.name)
+                    .join(", ")}
+            </span>
+          </button>
+        </TaskCoAssigneesPopover>
         <div className={cn(chip, "gap-0.5 px-1 hover:bg-accent/30")}>
           <TaskStartDatePopover task={task}>
             <button type="button" className={dateButton}>

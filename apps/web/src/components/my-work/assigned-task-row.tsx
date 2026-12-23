@@ -1,4 +1,6 @@
 import { Link } from "@tanstack/react-router";
+import { useTranslation } from "react-i18next";
+import { useAuth } from "@/components/providers/auth-provider/hooks/use-auth";
 import type { AssignedTask } from "@/fetchers/task/get-assigned-tasks";
 import { getColumnIcon } from "@/lib/column";
 import { getStatusDisplayLabel } from "@/lib/i18n/domain";
@@ -17,6 +19,13 @@ export function AssignedTaskRow({
   workspaceId,
   showLabels = false,
 }: AssignedTaskRowProps) {
+  const { t } = useTranslation();
+  const { user } = useAuth();
+  const isCoAssignee =
+    Boolean(user) &&
+    task.assigneeId !== user?.id &&
+    (task.coAssignees ?? []).some((person) => person.id === user?.id);
+
   return (
     <Link
       to="/dashboard/workspace/$workspaceId/project/$projectId/task/$taskId"
@@ -40,6 +49,11 @@ export function AssignedTaskRow({
       <span className="min-w-0 flex-1 truncate text-foreground text-sm">
         {task.title}
       </span>
+      {isCoAssignee && (
+        <span className="shrink-0 rounded-full border border-border bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+          {t("tasks:coAssignees.badge")}
+        </span>
+      )}
       {showLabels && task.labels.length > 0 && (
         <span className="hidden w-44 shrink-0 items-center gap-2.5 overflow-hidden lg:flex">
           {task.labels.slice(0, 2).map((label) => (

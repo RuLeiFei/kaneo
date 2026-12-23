@@ -15,8 +15,10 @@ import {
   labelTable,
   projectTable,
   taskTable,
+  userTable,
 } from "../../database/schema";
 import { projectAccessCondition } from "../../project-access/project-access-condition";
+import { getCoAssignees, hasTaskAssignee } from "../co-assignees";
 import { taskIsCompleted } from "../task-is-completed";
 
 // Home and My tasks render this list whole, so it stays one bounded page.
@@ -38,7 +40,7 @@ async function getAssignedTasks(
   const openAndMine = and(
     eq(projectTable.workspaceId, workspaceId),
     isNull(projectTable.archivedAt),
-    eq(taskTable.userId, userId),
+    hasTaskAssignee(userId),
     ne(taskTable.status, "archived"),
     sql`not coalesce((
       select ${columnTable.isFinal} from ${columnTable}
@@ -94,9 +96,13 @@ async function getAssignedTasks(
         projectName: projectTable.name,
         projectSlug: projectTable.slug,
         projectIcon: projectTable.icon,
+        assigneeId: taskTable.userId,
+        assigneeName: userTable.name,
+        assigneeImage: userTable.image,
       })
       .from(taskTable)
       .innerJoin(projectTable, eq(taskTable.projectId, projectTable.id))
+      .leftJoin(userTable, eq(taskTable.userId, userTable.id))
       .leftJoinLateral(statusColumn, sql`true`)
       .where(openAndMine)
       .orderBy(
@@ -138,10 +144,16 @@ async function getAssignedTasks(
     labelsByTask.set(taskId, taskLabels);
   }
 
+  const coAssigneesMap = await getCoAssignees(
+    tasks.map((task) => task.id),
+    db,
+  );
+
   return {
     tasks: tasks.map((task) => ({
       ...task,
       labels: labelsByTask.get(task.id) ?? [],
+      coAssignees: coAssigneesMap.get(task.id) ?? [],
     })),
     total: Number(totals?.total ?? 0),
   };

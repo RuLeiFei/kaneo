@@ -102,7 +102,14 @@ export function taskMatchesFilters(
     [
       "assignee",
       filters.assignee,
-      () => filters.assignee?.includes(task.userId ?? "") ?? false,
+      () =>
+        filters.assignee?.some(
+          (assigneeId) =>
+            assigneeId === (task.userId ?? "") ||
+            (task.coAssignees ?? []).some(
+              (person) => person.id === assigneeId,
+            ),
+        ) ?? false,
     ],
     [
       "dueDate",

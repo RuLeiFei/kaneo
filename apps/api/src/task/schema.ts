@@ -191,6 +191,13 @@ export const updatePriorityBody = z.object({ priority });
 export const updateAssigneeBody = z.object({
   userId: z.string().nullable().openapi({ description: "Null unassigns." }),
 });
+
+export const updateCoAssigneesBody = z.object({
+  userIds: z
+    .array(z.string())
+    .max(20)
+    .openapi({ description: "IDs of additional project members." }),
+});
 export const updateDueDateBody = z.object({
   dueDate: z.string().optional(),
   dueDateTimeZone,

@@ -3,6 +3,14 @@ import { taskRecurrenceSchema } from "./recurrence/schema";
 
 const priorityDescription = "One of: no-priority, low, medium, high, urgent.";
 
+export const coAssigneeSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    image: z.string().nullable(),
+  })
+  .openapi("CoAssignee");
+
 export const taskSchema = z
   .object({
     id: z.string(),
@@ -17,6 +25,9 @@ export const taskSchema = z
       .string()
       .nullable()
       .openapi({ description: "The assignee, if any." }),
+    coAssignees: z.array(coAssigneeSchema).optional().openapi({
+      description: "Additional people assigned to the task besides the primary assignee.",
+    }),
     title: z.string(),
     description: z.string().nullable(),
     descriptionDeferred: z.boolean().optional().openapi({
@@ -128,6 +139,7 @@ export const boardTaskSchema = z
     assigneeName: z.string().nullable(),
     assigneeId: z.string().nullable(),
     assigneeImage: z.string().nullable(),
+    coAssignees: z.array(coAssigneeSchema).optional(),
     projectId: z.string(),
     isSubtask: z.boolean().optional(),
     subtaskCounts: z
@@ -340,6 +352,10 @@ export const assignedTasksSchema = z
           statusIcon: z.string().nullable(),
           priority: z.string().openapi({ description: priorityDescription }),
           dueDate: nullableResponseTimestamp,
+          assigneeId: z.string().nullable().optional(),
+          assigneeName: z.string().nullable().optional(),
+          assigneeImage: z.string().nullable().optional(),
+          coAssignees: z.array(coAssigneeSchema).optional(),
           projectName: z.string(),
           projectSlug: z.string(),
           projectIcon: z.string().nullable(),

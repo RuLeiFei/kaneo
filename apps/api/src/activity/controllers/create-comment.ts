@@ -15,6 +15,7 @@ import {
   extractAssetIds,
 } from "../../storage/cleanup-assets";
 import { lockTaskUpdateAccess } from "../../task/controllers/lock-task-update-access";
+import { getTaskAssigneeIds } from "../../task/co-assignees";
 import { parseMentionIds } from "../../utils/parse-mentions";
 
 async function createComment(
@@ -79,7 +80,12 @@ async function createComment(
       .from(userTable)
       .where(eq(userTable.id, userId));
 
-    return { task, activity, user };
+    const assigneeIds = await getTaskAssigneeIds(
+      { id: taskId, userId: task.assigneeId },
+      tx,
+    );
+
+    return { task: { ...task, assigneeIds }, activity, user };
   });
 
   try {
@@ -116,14 +122,11 @@ async function createComment(
     }
   }
 
-  if (
-    task.assigneeId &&
-    task.assigneeId !== userId &&
-    !mentionedIds.includes(task.assigneeId)
-  ) {
+  for (const assigneeId of task.assigneeIds) {
+    if (assigneeId === userId || mentionedIds.includes(assigneeId)) continue;
     try {
       await createNotification({
-        userId: task.assigneeId,
+        userId: assigneeId,
         type: "task_comment",
         eventData: {
           taskTitle: task.title,

@@ -35,6 +35,7 @@ import { subtaskIsCompleted } from "../task-is-completed";
 import { isSubtask } from "../is-subtask";
 import { getSubtaskCounts } from "../get-subtask-counts";
 import { getSubtaskParents } from "../get-subtask-parents";
+import { getCoAssignees, hasTaskAssignee } from "../co-assignees";
 
 export type GetTasksOptions = {
   publicOnly?: boolean;
@@ -132,7 +133,7 @@ async function getTasksPage(
   }
 
   if (options.assigneeId) {
-    conditions.push(eq(taskTable.userId, options.assigneeId));
+    conditions.push(hasTaskAssignee(options.assigneeId));
   }
 
   if (options.dueBefore) {
@@ -240,6 +241,10 @@ async function getTasksPage(
   const paginatedTasks = await query.limit(pageSize).offset(offset);
 
   const taskIds = paginatedTasks.map((task) => task.id);
+
+  const coAssigneesMap = options.publicOnly
+    ? new Map()
+    : await getCoAssignees(taskIds, db);
 
   const subtaskCounts = await getSubtaskCounts(
     db,
@@ -460,6 +465,9 @@ async function getTasksPage(
       : {}),
     labels: taskLabelsMap.get(task.id) ?? [],
     externalLinks: taskExternalLinksMap.get(task.id) ?? [],
+    ...(options.publicOnly
+      ? {}
+      : { coAssignees: coAssigneesMap.get(task.id) ?? [] }),
   });
   type BoardTask = ReturnType<typeof enrichTask>;
   const tasksByColumn = new Map<string, BoardTask[]>();

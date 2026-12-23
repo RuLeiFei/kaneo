@@ -8,6 +8,7 @@ import { getPriorityLabel } from "@/lib/i18n/domain";
 import { getPriorityIcon } from "@/lib/priority";
 import { TaskCustomFieldRows } from "../custom-fields/task-custom-field-rows";
 import TaskAssigneePopover from "../task-assignee-popover";
+import TaskCoAssigneesPopover from "../task-co-assignees-popover";
 import TaskDueDatePopover from "../task-due-date-popover";
 import TaskLabelsPopover from "../task-labels-popover";
 import TaskMovePopover from "../task-move-popover";
@@ -99,6 +100,40 @@ export function PropertiesRail({
               </span>
             </PropertyValue>
           </TaskAssigneePopover>
+        </PropertyRow>
+
+        <PropertyRow label={t("tasks:coAssignees.label")}>
+          <TaskCoAssigneesPopover task={task} workspaceId={workspaceId}>
+            <PropertyValue
+              data-task-action="coAssignees"
+              className="h-auto min-h-7.5 py-1.25"
+            >
+              {(task.coAssignees ?? []).length === 0 ? (
+                <span className="truncate text-muted-foreground">
+                  {t("tasks:coAssignees.empty")}
+                </span>
+              ) : (
+                <>
+                  <span className="flex shrink-0 -space-x-1.5">
+                    {(task.coAssignees ?? []).slice(0, 3).map((person) => (
+                      <AssigneeAvatar
+                        key={person.id}
+                        name={person.name}
+                        image={person.image}
+                        assigned
+                        className="size-4.5 ring-1 ring-background"
+                      />
+                    ))}
+                  </span>
+                  <span className="truncate">
+                    {(task.coAssignees ?? [])
+                      .map((person) => person.name)
+                      .join(", ")}
+                  </span>
+                </>
+              )}
+            </PropertyValue>
+          </TaskCoAssigneesPopover>
         </PropertyRow>
 
         <PropertyRow label={t("tasks:properties.labels")} align="start">

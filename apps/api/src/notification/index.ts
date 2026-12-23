@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import db from "../database";
 import { projectTable, taskTable } from "../database/schema";
 import { subscribeToEvent } from "../events";
+import { getTaskAssigneeIds } from "../task/co-assignees";
 import {
   apiRouter,
   createRoute,
@@ -302,30 +303,59 @@ subscribeToEvent<{
   title: string;
   assigneeId?: string;
 }>("task.status_changed", async (data) => {
-  if (data.assigneeId && data.assigneeId !== data.userId) {
-    const [task] = await db
-      .select({ projectId: taskTable.projectId })
-      .from(taskTable)
-      .where(eq(taskTable.id, data.taskId))
-      .limit(1);
+  const [task] = await db
+    .select({ projectId: taskTable.projectId, userId: taskTable.userId })
+    .from(taskTable)
+    .where(eq(taskTable.id, data.taskId))
+    .limit(1);
+  if (!task) return;
 
-    const [project] = task
-      ? await db
-          .select({ workspaceId: projectTable.workspaceId })
-          .from(projectTable)
-          .where(eq(projectTable.id, task.projectId))
-          .limit(1)
-      : [];
+  const [project] = await db
+    .select({ workspaceId: projectTable.workspaceId })
+    .from(projectTable)
+    .where(eq(projectTable.id, task.projectId))
+    .limit(1);
 
+  const recipientIds = await getTaskAssigneeIds({
+    id: data.taskId,
+    userId: task.userId,
+  });
+  for (const recipientId of recipientIds) {
+    if (recipientId === data.userId) continue;
     await createNotification({
-      userId: data.assigneeId,
+      userId: recipientId,
       type: "task_status_changed",
       eventData: {
         taskTitle: data.title,
         oldStatus: data.oldStatus,
         newStatus: data.newStatus,
-        projectId: task?.projectId ?? null,
+        projectId: task.projectId,
         workspaceId: project?.workspaceId ?? null,
+      },
+      resourceId: data.taskId,
+      resourceType: "task",
+    });
+  }
+});
+
+subscribeToEvent<{
+  taskId: string;
+  projectId: string;
+  workspaceId: string;
+  userId: string;
+  title: string;
+  addedUserIds: string[];
+  removedUserIds: string[];
+}>("task.co_assignees_changed", async (data) => {
+  for (const recipientId of data.addedUserIds) {
+    if (recipientId === data.userId) continue;
+    await createNotification({
+      userId: recipientId,
+      type: "task_assignee_changed",
+      eventData: {
+        taskTitle: data.title,
+        projectId: data.projectId,
+        workspaceId: data.workspaceId,
       },
       resourceId: data.taskId,
       resourceType: "task",
@@ -375,25 +405,28 @@ subscribeToEvent<{
   taskId: string;
   userId: string;
   taskOwnerId?: string;
+  taskOwnerIds?: string[];
   taskTitle?: string;
 }>("time-entry.created", async (data) => {
-  if (data.taskOwnerId && data.taskOwnerId !== data.userId) {
-    const [task] = await db
-      .select({ projectId: taskTable.projectId })
-      .from(taskTable)
-      .where(eq(taskTable.id, data.taskId))
-      .limit(1);
+  const [task] = await db
+    .select({ projectId: taskTable.projectId })
+    .from(taskTable)
+    .where(eq(taskTable.id, data.taskId))
+    .limit(1);
 
-    const [project] = task
-      ? await db
-          .select({ workspaceId: projectTable.workspaceId })
-          .from(projectTable)
-          .where(eq(projectTable.id, task.projectId))
-          .limit(1)
-      : [];
+  const [project] = task
+    ? await db
+        .select({ workspaceId: projectTable.workspaceId })
+        .from(projectTable)
+        .where(eq(projectTable.id, task.projectId))
+        .limit(1)
+    : [];
 
+  const recipients = data.taskOwnerIds ?? (data.taskOwnerId ? [data.taskOwnerId] : []);
+  for (const recipientId of recipients) {
+    if (!recipientId || recipientId === data.userId) continue;
     await createNotification({
-      userId: data.taskOwnerId,
+      userId: recipientId,
       type: "time_entry_created",
       eventData: {
         taskTitle: data.taskTitle ?? null,

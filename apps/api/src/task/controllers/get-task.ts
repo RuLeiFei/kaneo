@@ -13,6 +13,7 @@ import {
   projectTable,
   taskRelationTable,
 } from "../../database/schema";
+import { getCoAssignees } from "../co-assignees";
 
 async function getTask(taskId: string, board = false, userId?: string) {
   const task = await db
@@ -52,8 +53,11 @@ async function getTask(taskId: string, board = false, userId?: string) {
     });
   }
 
-  if (!board) return task[0];
-  const { workspaceId, ...result } = task[0];
+  const coAssignees = (await getCoAssignees([taskId])).get(taskId) ?? [];
+  const taskWithCoAssignees = { ...task[0], coAssignees };
+
+  if (!board) return taskWithCoAssignees;
+  const { workspaceId, ...result } = taskWithCoAssignees;
   if (!workspaceId) return result;
   const parent = alias(taskTable, "parent");
   const parents = await db
@@ -81,6 +85,7 @@ async function getTask(taskId: string, board = false, userId?: string) {
   }));
   return {
     ...result,
+    coAssignees,
     subtaskCounts: counts.get(taskId) ?? { completed: 0, total: 0 },
     ...(accessibleParents
       ? { subtaskParents: accessibleParents.get(taskId) ?? [] }

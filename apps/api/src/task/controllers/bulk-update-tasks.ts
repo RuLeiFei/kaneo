@@ -6,6 +6,7 @@ import db from "../../database";
 import {
   assetTable,
   projectTable,
+  taskCoAssigneeTable,
   taskTable,
   userTable,
   taskReminderSentTable,
@@ -375,6 +376,16 @@ async function bulkUpdateTasks({
           .update(taskTable)
           .set({ userId: assigneeId })
           .where(inArray(taskTable.id, foundIds));
+        if (assigneeId) {
+          await tx
+            .delete(taskCoAssigneeTable)
+            .where(
+              and(
+                inArray(taskCoAssigneeTable.taskId, foundIds),
+                eq(taskCoAssigneeTable.userId, assigneeId),
+              ),
+            );
+        }
         const assigneeActivities = locked.flatMap((task) => {
           if (task.userId === assigneeId) return [];
           return [
